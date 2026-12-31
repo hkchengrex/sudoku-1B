@@ -1,3 +1,4 @@
+#define Py_LIMITED_API 0x030B0000  // Py_buffer is stable starting with CPython 3.11.
 #include <Python.h>
 #include "difficulty.h"
 #include "packed.h"
@@ -117,12 +118,12 @@ static PyObject *read_packed(PyObject *self, PyObject *args) {
     PackedFiles src = {&single, 1, 0, 0};
     PyObject *result = NULL;
     if (shard_rows) {
-        if (shard_rows < 0 || !PyTuple_Check(boards) || !PyTuple_GET_SIZE(boards) ||
-            PyTuple_GET_SIZE(boards) % 4) {
+        Py_ssize_t count = PyTuple_Check(boards) ? PyTuple_Size(boards) : 0;
+        if (shard_rows < 0 || count <= 0 || count % 4) {
             PyErr_SetString(PyExc_ValueError, "Expected four groups per training shard");
             goto done;
         }
-        src.count = PyTuple_GET_SIZE(boards);
+        src.count = (size_t)count;
         src.shard_rows = shard_rows;
         src.files = PyMem_Calloc(src.count, sizeof(Py_buffer));
         if (!src.files) {
@@ -131,7 +132,8 @@ static PyObject *read_packed(PyObject *self, PyObject *args) {
         }
     }
     for (size_t j = 0; j < src.count; ++j) {
-        PyObject *file = shard_rows ? PyTuple_GET_ITEM(boards, j) : boards;
+        PyObject *file = shard_rows ? PyTuple_GetItem(boards, (Py_ssize_t)j) : boards;
+        if (!file) goto done;
         if (shard_rows && file == Py_None) continue;  // Inactive group or shard.
         if (PyObject_GetBuffer(file, &src.files[j], PyBUF_SIMPLE) < 0) goto done;
         if (src.files[j].len % PACKED) {

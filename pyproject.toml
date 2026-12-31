@@ -10,10 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["numpy>=2.0"]
+dependencies = ["numpy>=2.0", "huggingface-hub>=0.23", "sudoku-ser==1.0.0"]
 
 [project.optional-dependencies]
-generate = ["sudoku-ser==1.0.0"]
 prepare = ["duckdb>=1.2"]
 
 [project.urls]

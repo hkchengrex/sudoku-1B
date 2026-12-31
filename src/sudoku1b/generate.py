@@ -12,27 +12,7 @@ from .generation import blocks, stage
 from .generation.assemble import assemble, checked_columns, verify_dataset
 from .generation.audit import examine
 from .generation.native import Native
-from .generation.worker import generate_block
-
-
-def generate(solutions, *, seed=20270107, offset=0, workers=4):
-    """Create one balanced block from N supplied solved grids.
-
-    Inputs must be distinct classes, in the desired orientation. Return a packed
-    record array and difficulty labels in input order. Infeasible quotas raise
-    ValueError. Use a few thousand solutions or more for reliable balancing.
-    """
-    solutions = np.ascontiguousarray(solutions)
-    if (solutions.dtype != np.uint8 or solutions.ndim != 2 or solutions.shape[1] != 81
-            or not len(solutions) or len(solutions) % 4 or offset < 0):
-        raise ValueError("Expected a positive multiple of four uint8 solutions of length 81")
-    from .generation.native import solution_keys
-
-    if len(np.unique(solution_keys(solutions))) != len(solutions):
-        raise ValueError("Repeated solution class")
-    with ThreadPoolExecutor(workers) as pool:
-        records, labels, _ = generate_block(Native(), pool, solutions, seed, offset)
-        return records, labels
+from .generation.worker import generate_block, generate_puzzles as generate
 
 
 def replay(root, workers=4):

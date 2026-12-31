@@ -14,8 +14,7 @@ class WindowsBuild(build_ext):
         for ext in self.extensions:
             output = Path(self.get_ext_fullpath(ext.name))
             output.parent.mkdir(parents=True, exist_ok=True)
-            dll = sysconfig.get_config_var("LDLIBRARY")
-            library = Path(sys.base_prefix) / "libs" / Path(dll).with_suffix(".lib")
+            library = Path(sys.base_prefix) / "libs" / "python3.lib"
             subprocess.run([
                 sys.executable, "-m", "ziglang", "cc", "-shared", "-O3", "-s", "-mcpu=baseline",
                 "-Wno-psabi", "-I", sysconfig.get_path("include"), *ext.sources, str(library), "-o", str(output),
@@ -25,9 +24,11 @@ class WindowsBuild(build_ext):
 setup(
     ext_modules=[Extension(
         "sudoku1b._native",
+        py_limited_api=True,
         sources=["native/module.c", "native/generate.c", "native/catalog.c"],
         depends=sorted(p.as_posix() for p in Path("native").glob("*.h")),
         extra_compile_args=["-O3", "-std=gnu11", "-Wno-psabi", "-Wno-unused-function"],
     )],
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
     cmdclass={"build_ext": WindowsBuild} if sys.platform == "win32" else {},
 )
