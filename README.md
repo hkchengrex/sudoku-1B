@@ -12,11 +12,14 @@ with a warm file cache, 4 workers (default) and batches of 8,192.
 
 ## Install
 
+[PyPI](https://pypi.org/project/sudoku-1b/) provides prebuilt wheels for CPython 3.11+
+on Linux x86-64, Windows x64 and Apple Silicon.
+
 ```sh
 python -m pip install sudoku-1b
 ```
 
-Requires CPython 3.11+. To build from source, run `python -m pip install .` in the repository root.
+To build from source, run `python -m pip install .` in the repository root.
 
 ## Load batches
 
@@ -33,9 +36,9 @@ for batch in sampler.load(batch_size=8192):
 val = sudoku1b.PackedSplit(root, "val").validation()
 ```
 
-Use `sudoku1b.download(split="val")` for validation alone (2.36 MB).
-Use `sudoku1b.download("data")` to save files in `data/` instead of the Hugging Face cache.
-If you already have the dataset, set `root` to its folder.
+`download()` saves the [`100m` release](https://huggingface.co/datasets/hkchengrex/sudoku-1B/tree/100m)
+in the local Hugging Face cache. Pass `split="val"` for validation alone (2.36 MB).
+If you already have the files, set `root` to their folder.
 
 Each batch contains two `uint8` NumPy arrays of shape `(N, 81)`. Zero marks a blank.
 The loader applies the same random symmetry to each training puzzle and its
@@ -46,8 +49,15 @@ For example, `(0, 0, 0, 1)` loads only the hardest 25 million puzzles.
 
 ## Generate puzzles
 
-Pass solved boards to `sudoku1b.generate_puzzles(answers, seed=42)`.
-See the [generation guide](https://github.com/hkchengrex/sudoku-1B/blob/main/GENERATION.md)
-for input requirements and instructions to reproduce the dataset.
+To try the generator, use solved grids from the training split above.
+
+```python
+answers = next(sampler.load(batch_size=4096, count=4096)).solutions
+records, groups = sudoku1b.generate_puzzles(answers, seed=42)
+puzzle, solution = sudoku1b.decode(records["boards"][0])
+```
+
+The [generation guide](https://github.com/hkchengrex/sudoku-1B/blob/main/GENERATION.md)
+shows how to use your own grids or reproduce the dataset.
 
 [MIT license](https://github.com/hkchengrex/sudoku-1B/blob/main/LICENSE)
