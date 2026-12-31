@@ -1,0 +1,3 @@
+include GENERATION.md
+recursive-include native *.h *.c
+recursive-include tests *.py

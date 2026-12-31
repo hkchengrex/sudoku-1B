@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77", "ziglang==0.15.2; sys_platform == 'win32'"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sudoku-1b"
+version = "0.1.0"
+description = "Generate and load the Sudoku-1B dataset"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["numpy>=2.0"]
+
+[project.optional-dependencies]
+generate = ["sudoku-ser==1.0.0"]
+prepare = ["duckdb>=1.2"]
+
+[project.urls]
+Repository = "https://github.com/hkchengrex/sudoku-1B"
+Dataset = "https://huggingface.co/datasets/hkchengrex/sudoku-1B"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["sudoku1b", "sudoku1b.generation"]
+py-modules = ["sudoku_decode"]
+include-package-data = false
