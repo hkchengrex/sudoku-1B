@@ -6,15 +6,16 @@ describe sampling, scoring and verification.
 ## Try your own solutions
 
 ```sh
-python -m pip install ".[generate]"
+python -m pip install sudoku-1b
 ```
 
 ```python
 import numpy as np
-from sudoku1b.generate import generate
+import sudoku1b
 
 answers = np.load("solutions.npy")
-records, groups = generate(answers, seed=42, workers=4)
+records, groups = sudoku1b.generate_puzzles(answers, seed=42, workers=4)
+puzzle, solution = sudoku1b.decode(records["boards"][0])
 ```
 
 Use a `uint8` array of shape `(N, 81)` with one solved grid per symmetry class.
@@ -23,9 +24,13 @@ Choose a multiple of four, preferably several thousand grids.
 The generator returns one packed puzzle per grid in input order.
 It raises `ValueError` if it cannot fill all four difficulty groups equally.
 
-To reproduce the 65,536 validation puzzles from a [download](README.md#load-batches),
-run `python -m sudoku1b.generate replay data`. This checks every column
-and group index using the stored answers.
+To reproduce all 65,536 validation puzzles, download them into `data/`
+and rerun generation from the stored answers. This checks every column and group index.
+
+```sh
+python -c "import sudoku1b; sudoku1b.download('data', split='val')"
+python -m sudoku1b.generate replay data
+```
 
 ## Build from the catalog
 
@@ -42,7 +47,7 @@ The `prepare` command downloads [three test sets](src/sudoku1b/generation/exclus
 so the generator can exclude their solution classes.
 
 ```sh
-python -m pip install ".[generate,prepare]"
+python -m pip install "sudoku-1b[prepare]"
 python -m sudoku1b.generate prepare data/exclusions
 ```
 
