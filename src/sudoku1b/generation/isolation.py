@@ -16,10 +16,12 @@ def verify_ids(folder, plan):
     """Check the recovered prefix, the full sequence and uniqueness independently."""
     reserved = ReservedClasses()
     checksum = sha256()
-    base = plan["base"]
+    segments = [(plan["train"] + plan["val"], plan["classes"])]
+    if "base" in plan:
+        base = plan["base"]
+        segments.insert(0, (base["train"] + base["val"], base["classes"]))
     with (folder/"classes.bin").open("rb") as stream:
-        for count, expected in ((base["train"] + base["val"], base["classes"]),
-                                (plan["train"], plan["classes"])):
+        for count, expected in segments:
             while count:
                 ids = np.fromfile(stream, "<u8", min(2**21, count))
                 if not len(ids):
@@ -29,7 +31,7 @@ def verify_ids(folder, plan):
                 reserved.add(ids)
                 count -= len(ids)
             if checksum.hexdigest() != expected:
-                raise ValueError("Wrong class ID digest for base or extension")
+                raise ValueError("Wrong class ID digest")
         if stream.read(1):
             raise ValueError("Extra class IDs")
     reserved.check()
@@ -67,7 +69,7 @@ def check_bucket(path, native):
         rows = order[np.union1d(matches, matches+1)]
         keys = solution_keys(native.decode(records["code"][rows]))
         if len(np.unique(keys)) != len(keys):
-            raise ValueError("Repeated solution class across the base and new training data")
+            raise ValueError("Repeated solution class in the dataset")
     return len(matches)
 
 
@@ -106,12 +108,12 @@ def verify_solutions(folder, chunks, total, held, native, workers):
             return sum(pool.map(lambda p: check_bucket(p, native), paths))
 
 
-def verify_extension(folder, plan, blocks, parent, runs, held, native, workers):
+def verify_shards(folder, plan, blocks, parent, runs, held, native, workers):
     total = verify_ids(folder, plan)
     chunks = solution_chunks(parent, runs, folder, plan, blocks)
     matches = verify_solutions(folder, chunks, total, held, native, workers)
     audit = dict(plan=plan["id"], distinct=total, external_rows=len(held.solutions),
-                 equal_signatures=matches, blocks=plan["base"]["blocks"] + len(blocks))
+                 equal_signatures=matches, blocks=plan.get("base", {}).get("blocks", 0) + len(blocks))
     publish(folder/"verified.json", encode(audit))
     print(f"Verified {audit}", flush=True)
     return audit

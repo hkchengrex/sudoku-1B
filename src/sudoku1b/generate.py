@@ -66,8 +66,8 @@ def build(job, out, exclusions, workers, *, catalog=None, train=None, val=None, 
         if any(x is not None for x in (catalog, train, val, block, seed)):
             raise ValueError("Resume inherits the staged answers, counts, block size and seed")
     else:
-        if catalog is None or train is None:
-            raise ValueError("Supply --catalog and --train for a new job")
+        if catalog is None:
+            raise ValueError("Supply --catalog for a new job")
         if out.exists():
             raise FileExistsError("Choose a new output directory")
         stage.stage(job, catalog, exclusions, native, workers, seed, train, val, block, extend=extend)
@@ -116,7 +116,7 @@ def main():
     run.add_argument("--out", type=Path, required=True)
     run.add_argument("--exclusions", type=Path, required=True)
     run.add_argument("--catalog", type=Path, help="folder containing band001.sud to band416.sud")
-    run.add_argument("--train", type=int, help="total rows including any existing training shards")
+    run.add_argument("--train", type=int, help=f"total training rows (default {blocks.TRAIN:,} for a new dataset)")
     run.add_argument("--val", type=int, help="validation rows (default 65536)")
     run.add_argument("--seed", type=int, help="draw seed (default 20270107)")
     run.add_argument("--block", type=int, help="rows per generation block (default 65536)")

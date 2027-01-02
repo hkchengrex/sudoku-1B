@@ -10,7 +10,7 @@ import numpy as np
 from .selection import groups
 from .worker import RECORD
 
-TRAIN = 100_000_000
+TRAIN = 1_000_000_000
 VAL = 65_536
 BLOCK = 65_536
 CODE_BYTES = 13
@@ -21,14 +21,13 @@ class Block:
     number: int  # Job-local checkpoint and input digest
     split: str
     start: int   # Position within this job's split
-    offset: int  # Global mask stream position, including earlier releases
+    offset: int  # Global position in the mask streams
     count: int
 
 
-def layout(train, val, block, *, base=None):
+def layout(train, val, block, *, base=None, draw_rows=None):
+    """Sample one set of four shards at a time. Validation belongs to draw zero."""
     if base is not None:
-        # A separate draw per set of four shards keeps the same prefix
-        # whether the extension is made in one job or several jobs.
         if any(type(base[k]) is not int or base[k] <= 0 for k in ("shard_rows", "train", "val")):
             raise ValueError("Invalid base split or shard size")
         step = 4 * base["shard_rows"]
@@ -37,26 +36,28 @@ def layout(train, val, block, *, base=None):
                 or train % step or base["train"] % step or offset + train >= 2**32
                 or type(block) is not int or block < 4 or block % 4):
             raise ValueError("Extend training by whole sets of four shards, keeping validation fixed")
-        result = []
-        for first in range(0, train, step):
-            for pos in range(0, step, block):
-                start = first + pos
-                result.append(Block(len(result), "train", start, offset + start,
-                                    min(block, step - pos)))
-        return result
-    if any(type(n) is not int or n < 4 or n % 4 for n in (train, val, block)):
-        raise ValueError("Use positive multiples of four for both splits and block size")
-    if train + val >= 2**32:
-        raise ValueError("Use fewer than 2**32 rows for the sampling index")
+    else:
+        offset = 0
+        step = train if draw_rows is None else draw_rows
+        if any(type(n) is not int or n < 4 or n % 4 for n in (train, val, block, step)):
+            raise ValueError("Use positive multiples of four for split, block and draw sizes")
+        if train + val >= 2**32:
+            raise ValueError("Use fewer than 2**32 rows for the sampling index")
     result = []
-    for split, n, offset in (("train", train, 0), ("val", val, train)):
-        for start in range(0, n, block):
-            result.append(Block(len(result), split, start, offset+start, min(block, n-start)))
+    for first in range(0, train, step):
+        n = min(step, train - first)
+        for pos in range(0, n, block):
+            result.append(Block(len(result), "train", first + pos, offset + pos, min(block, n - pos)))
+        offset += n
+        if first == 0:
+            for pos in range(0, val, block):
+                result.append(Block(len(result), "val", pos, offset + pos, min(block, val - pos)))
+            offset += val
     return result
 
 
 def block_number(plan, block):
-    """Global RNG index. Validation used its own stream in the original release."""
+    """Global RNG index, counting validation blocks as well as training blocks."""
     return plan.get("base", {}).get("blocks", 0) + block.number
 
 
@@ -91,7 +92,8 @@ def load_plan(folder):
     if key != digest(encode(plan)):
         raise ValueError("Invalid plan checksum")
     plan["id"] = key
-    blocks = layout(plan["train"], plan["val"], plan["block"], base=plan.get("base"))
+    blocks = layout(plan["train"], plan["val"], plan["block"], base=plan.get("base"),
+                    draw_rows=plan.get("draw_rows"))
     if len(blocks) != len(plan["inputs"]):
         raise ValueError("Inconsistent input manifest")
     if (folder/"inputs.bin").stat().st_size != CODE_BYTES*(plan["train"]+plan["val"]):

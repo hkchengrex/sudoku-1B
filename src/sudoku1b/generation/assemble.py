@@ -11,7 +11,7 @@ from .worker import RECORD
 
 
 TRAIN_ORDER = "shuffled_within_blocks"
-SHARD_ROWS = 25_000_000  # Per group. Each full set of four shards adds 100M puzzles.
+SHARD_ROWS = 25_000_000  # Per group, with one shard per group in each draw.
 
 
 def training_order(seed, number, count):
@@ -193,7 +193,14 @@ def release_info(raw, dataset, train):
             or any(segments[0][k] != dataset[k] for k in ("plan", "worker"))
             or train["seed"] != dataset["seed"] or train["block"] != block):
         raise ValueError("Inconsistent generation history")
-    blocks = (first + block - 1) // block + (dataset["val"] + block - 1) // block
+    # Every draw ends with its own (possibly short) block. A single
+    # ceiling over the whole training set would shift later RNG streams.
+    draw = dataset.get("draw_rows", first)
+    if type(draw) is not int or not 0 < draw <= first or ("draw_rows" in dataset and draw != 4 * size):
+        raise ValueError("Invalid draw size")
+    full, tail = divmod(first, draw)
+    blocks = full * ((draw + block - 1) // block) + (tail + block - 1) // block
+    blocks += (dataset["val"] + block - 1) // block
     rows = first
     step = 4 * size
     for i, (entry, segment) in enumerate(zip(extra, segments[1:], strict=True)):
@@ -201,7 +208,7 @@ def release_info(raw, dataset, train):
         if (base["train"] != rows or base["val"] != dataset["val"]
                 or base["blocks"] != blocks or base["shard_rows"] != size
                 or (i and base["classes"] != extra[i-1]["classes"])
-                or base["original_train"] != first or segment["offset"] != rows + dataset["val"]
+                or base["original_train"] != draw or segment["offset"] != rows + dataset["val"]
                 or any(segment[k] != entry[k] for k in ("plan", "worker", "count"))
                 or rows % step or segment["count"] <= 0 or segment["count"] % step):
             raise ValueError("Inconsistent extension history")
@@ -218,7 +225,7 @@ def release_info(raw, dataset, train):
             if not np.array_equal(np.sum([s[field] for s in segments], axis=0), train[field]):
                 raise ValueError(f"Wrong combined {field} in the training manifest")
     return dict(dataset=digest(raw), classes=dataset["classes"],
-                train=rows, val=dataset["val"], original_train=first, blocks=blocks, shard_rows=size)
+                train=rows, val=dataset["val"], original_train=draw, blocks=blocks, shard_rows=size)
 
 
 def read_manifests(out):
@@ -282,6 +289,8 @@ def verify_split(folder, job, plan, blocks, bundle):
 def job_metadata(job, plan, bundle, audit):
     info = dict(plan=plan["id"], worker=bundle, sampling=plan["sampling"],
                 staging_numpy=plan["numpy"], classes=plan["classes"], verification=audit)
+    if "draw_rows" in plan:
+        info["draw_rows"] = plan["draw_rows"]
     info["scorer"] = dict(repository="https://github.com/hkchengrex/sudoku-ser", version="1.0.0")
     if (job/"training-audit.json").is_file():
         training = json.loads((job/"training-audit.json").read_bytes())

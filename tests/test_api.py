@@ -22,7 +22,7 @@ class ApiTests(unittest.TestCase):
                     args = fetch.call_args.kwargs
                     self.assertEqual(args["repo_id"], "hkchengrex/sudoku-1B")
                     self.assertEqual(args["repo_type"], "dataset")
-                    self.assertEqual(args["revision"], "100m")
+                    self.assertEqual(args["revision"], "1b")
                     self.assertIsNone(args["local_dir"])
                     matches = {p for p in paths if any(fnmatchcase(p, pattern)
                                                        for pattern in args["allow_patterns"])}

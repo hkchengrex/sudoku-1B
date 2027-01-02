@@ -14,7 +14,7 @@ from numpy.testing import assert_array_equal
 
 from sudoku1b import PackedSplit
 from sudoku1b.generate import build, generate, replay
-from sudoku1b.generation import blocks, sample, stage
+from sudoku1b.generation import assemble, blocks, sample, stage
 from sudoku1b.generation.assemble import verify_dataset
 from sudoku1b.generation.native import CANDIDATE, Native, solution_keys
 from sudoku1b.generation.sample import CLASSES, draw_ids
@@ -148,16 +148,60 @@ class PipelineTests(unittest.TestCase):
             generate(answers)
 
     def test_layout(self):
-        blocks_100m = blocks.layout(100_000_000, 65536, 65536)
-        self.assertEqual(len(blocks_100m), 1527)
-        self.assertEqual(blocks_100m[-2].count, 57600)
-        self.assertEqual(blocks_100m[-1].offset, 100_000_000)
-        base = dict(train=100_000_000, val=65536, shard_rows=25_000_000)
-        extra = blocks.layout(100_000_000, 0, 65536, base=base)
-        self.assertEqual(extra[0].offset, 100_065_536)
-        self.assertEqual(extra[-1].count, 57600)
+        step = 4 * assemble.SHARD_ROWS
+        self.assertEqual(blocks.TRAIN, 1_000_000_000)
+        items = blocks.layout(blocks.TRAIN, blocks.VAL, blocks.BLOCK, draw_rows=step)
+        self.assertEqual(len(items), 15261)
+        self.assertEqual(items[1526], blocks.Block(1526, "val", 0, step, 65536))
+        self.assertEqual(sum(b.count for b in items if b.split == "train"), blocks.TRAIN)
+        self.assertEqual(sum(b.count == 57600 for b in items), 10)
+        self.assertEqual(items[-1].offset + items[-1].count, blocks.TRAIN + blocks.VAL)
+        base = dict(train=step, val=blocks.VAL, shard_rows=assemble.SHARD_ROWS)
+        extra = blocks.layout(blocks.TRAIN - step, 0, blocks.BLOCK, base=base)
+        for b, part in zip(items[1527:], extra, strict=True):
+            self.assertEqual(b, blocks.Block(1527 + part.number, "train", step + part.start,
+                                             part.offset, part.count))
         with self.assertRaises(ValueError):
             blocks.layout(8, 0, 65536, base=base)
+
+    def test_multi_draw_matches_separate_batches(self):
+        # Three draws of four rows, plus one validation block. Keep the
+        # actual RNG streams, native scoring, isolation checks and shuffle.
+        answers = self.native.unpack(BOARDS)[1]
+        held = stage.HeldOut(np.empty((0, 81), np.uint8))
+
+        def extract(native, path, ids, out):
+            out[:] = answers[ids]
+
+        def draw(count, rng, reserved):
+            ids = np.arange(len(answers), dtype="<u8")
+            if reserved is not None:
+                ids = ids[reserved.available(ids)]
+            return ids, len(answers)
+
+        self.enterContext(patch.object(Native, "extract", extract))
+        self.enterContext(patch.object(assemble, "SHARD_ROWS", 1))
+        self.enterContext(patch.object(sample, "CLASSES", len(answers)))
+        self.enterContext(patch.object(stage, "TRAIN", 12))
+        self.enterContext(patch.object(stage, "external", return_value=(held, {})))
+        self.enterContext(patch.object(sample, "catalog_index",
+                                       return_value=(["band"], np.array([0, len(answers)], "<u8"))))
+        self.enterContext(patch.object(sample, "draw_ids", draw))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        common = dict(catalog=root, val=4, seed=3, block=4)
+        with redirect_stdout(StringIO()):
+            build(root/"job", root/"all", root, 2, **common)
+            build(root/"job", root/"all", root, 1, resume=True)
+            replay(root/"all", workers=1)
+            build(root/"a", root/"first", root, 1, train=4, **common)
+            build(root/"b", root/"combined", root, 1, catalog=root, train=12, extend=root/"first")
+            data, runs, info = verify_dataset(root/"all")
+            ref, reference, _ = verify_dataset(root/"combined")
+        self.assertEqual(info["blocks"], 4)
+        self.assertEqual(data["verification"]["distinct"], 16)
+        self.assertEqual(data["classes"], ref["classes"])
+        for split in ("train", "val"):
+            self.assertEqual(runs[split]["sha256"], reference[split]["sha256"])
 
     def test_build_replay_and_resume(self):
         # Only the source of the grids is stubbed. Exercise the real sampling

@@ -9,11 +9,12 @@ from .loader import Batch, OfflineSampler, PackedSplit
 __all__ = ["Batch", "OfflineSampler", "PackedSplit", "decode", "download", "generate_puzzles"]
 
 
-def download(local_dir=None, *, split=None, revision="100m"):
+def download(local_dir=None, *, split=None, revision="1b"):
     """Fetch both splits, or only 'train' or 'val', and return the dataset root.
 
-    Defaults to the Hugging Face cache. Pass a directory to keep the files
-    there instead. Use revision="main" to follow the latest dataset release.
+    The default downloads Sudoku-1B (32 GB) to the Hugging Face cache.
+    Use split="val" for just the 65,536 validation puzzles (2.36 MB).
+    Pass a directory to keep the files there or a revision to pin a Hub commit.
     """
     if split not in (None, "train", "val"):
         raise ValueError("Expected train, val or None")

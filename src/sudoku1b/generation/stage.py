@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
+from itertools import groupby
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,8 +10,8 @@ from time import perf_counter
 
 import numpy as np
 
+from . import assemble
 from .native import solution_keys, signatures
-from .assemble import verify_dataset
 from .blocks import (BLOCK, CODE_BYTES, TRAIN, VAL, digest, encode, file_digest,
                      layout, load_plan, publish, read_input)
 from .sample import CLASSES, ReservedClasses, ordered_blocks, sample_pool, views
@@ -121,7 +122,7 @@ def stage(folder, catalog, root, native, workers, seed=None, train=None, val=Non
     if extend is not None:
         if train is None or any(arg is not None for arg in (val, seed, block)):
             raise ValueError("With --extend specify the final --train count and inherit seed, block and val")
-        dataset, _, base = verify_dataset(extend)
+        dataset, _, base = assemble.verify_dataset(extend)
         train, val = train - base["train"], 0
         seed, block = dataset["seed"], dataset["block"]
         if dataset["catalog_classes"] != CLASSES or dataset["masks"] != 16:
@@ -131,7 +132,8 @@ def stage(folder, catalog, root, native, workers, seed=None, train=None, val=Non
         train = TRAIN if train is None else train
         val = VAL if val is None else val
         block = BLOCK if block is None else block
-    blocks = layout(train, val, block, base=base)
+    step = 4 * (base["shard_rows"] if base else assemble.SHARD_ROWS)
+    blocks = layout(train, val, block, base=base, draw_rows=step)
     held, tests = external(root)
     if base and dataset["tests"] != tests:
         raise ValueError("The external tests changed since the base release")
@@ -140,27 +142,33 @@ def stage(folder, catalog, root, native, workers, seed=None, train=None, val=Non
     with pending_job(folder) as job:
         with (ThreadPoolExecutor(workers) as pool, (job/"inputs.bin").open("xb") as f,
               (job/"classes.bin").open("xb") as g):
-            reserved, per_draw = None, len(blocks)
+            reserved = None
             if base:
                 reserved = recover_classes(catalog, held, native, pool, seed, base, g)
-                step = 4 * base["shard_rows"]
-                per_draw = (step + block - 1) // block
+            elif train > step:
+                reserved = ReservedClasses()
+
+            def draw_number(b):
+                return 0 if b.split == "val" else b.start // step
+
             stats = []
-            for i in range(0, len(blocks), per_draw):
-                group = blocks[i:i+per_draw]
-                shard = base["train"] // step + i // per_draw if base else None
+            for i, group_iter in groupby(blocks, key=draw_number):
+                group = list(group_iter)
+                shard = (base["train"] // step if base else 0) + i
                 draw = sample_pool(catalog, held, native, pool, sum(b.count for b in group),
-                                   seed, reserved=reserved, shard=shard)
+                                   seed, reserved=reserved if shard else None, shard=shard or None)
                 stats.append(stage_draw(draw, group, native, workers, f, g, checks, start, reserved))
-                del draw  # Release this draw's solutions before sampling the next 100M.
+                del draw  # Hold at most one draw's solutions in memory.
             for stream in (f, g):
                 stream.flush()
                 os.fsync(stream.fileno())
         plan = dict(train=train, val=val, block=block, seed=seed, catalog_classes=CLASSES,
-                    tests=tests, sampling=stats if base else stats[0], numpy=np.__version__,
+                    tests=tests, sampling=stats if base or train > step else stats[0], numpy=np.__version__,
                     inputs=checks, classes=file_digest(job/"classes.bin"))
         if base:
             plan["base"] = base
+        elif train > step:
+            plan["draw_rows"] = step
         plan["id"] = digest(encode(plan))
         publish(job/"plan.json", encode(plan))
 
@@ -170,14 +178,16 @@ def verify(folder, root, native, workers, *, extend=None):
     held, tests = external(root)
     if tests != plan["tests"]:
         raise ValueError("The external tests changed")
-    if "base" in plan or extend is not None:
-        from .isolation import verify_extension
-        if "base" not in plan or extend is None:
-            raise ValueError("Verify the extension against its original --extend dataset")
-        _, runs, base = verify_dataset(extend)
-        if base != plan["base"]:
-            raise ValueError("Wrong base release for extension")
-        return verify_extension(folder, plan, blocks, extend, runs, held, native, workers)
+    if ("base" in plan) != (extend is not None):
+        raise ValueError("Verify the extension against its original --extend dataset")
+    if extend is not None or "draw_rows" in plan:
+        from .isolation import verify_shards
+        runs = {}
+        if extend is not None:
+            _, runs, base = assemble.verify_dataset(extend)
+            if base != plan["base"]:
+                raise ValueError("Wrong base release for extension")
+        return verify_shards(folder, plan, blocks, extend, runs, held, native, workers)
     n = plan["train"]+plan["val"]
     path = folder/"classes.bin"
     if path.stat().st_size != 8*n or file_digest(path) != plan["classes"]:
